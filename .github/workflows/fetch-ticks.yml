@@ -1,0 +1,79 @@
+name: Fetch Forex Tick Data
+
+on:
+  workflow_dispatch:
+    inputs:
+      instrument:
+        description: "Symbol (e.g., eurusd, gbpusd, xauusd)"
+        required: true
+        default: "eurusd"
+      from_date:
+        description: "Start date (YYYY-MM-DD)"
+        required: true
+        default: "2024-01-01"
+      to_date:
+        description: "End date (YYYY-MM-DD)"
+        required: true
+        default: "2024-01-07"
+      timeframe:
+        description: "tick, m1, m5, h1"
+        required: true
+        default: "tick"
+  schedule:
+    # Runs Mondays at 03:00 UTC for the prior week's window (adjust as needed)
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  download-ticks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Compute default dates for scheduled runs
+        id: dates
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            FROM_DATE=$(date -u -d "7 days ago" +%F)
+            TO_DATE=$(date -u +%F)
+          else
+            FROM_DATE="${{ inputs.from_date }}"
+            TO_DATE="${{ inputs.to_date }}"
+          fi
+          INSTRUMENT="${{ inputs.instrument || 'eurusd' }}"
+          TIMEFRAME="${{ inputs.timeframe || 'tick' }}"
+          echo "from=$FROM_DATE" >> "$GITHUB_OUTPUT"
+          echo "to=$TO_DATE" >> "$GITHUB_OUTPUT"
+          echo "instrument=$INSTRUMENT" >> "$GITHUB_OUTPUT"
+          echo "timeframe=$TIMEFRAME" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch Dukascopy data
+        run: |
+          mkdir -p output
+          npx --yes dukascopy-node \
+            -i "${{ steps.dates.outputs.instrument }}" \
+            -from "${{ steps.dates.outputs.from }}" \
+            -to "${{ steps.dates.outputs.to }}" \
+            -t "${{ steps.dates.outputs.timeframe }}" \
+            -f csv \
+            -dir ./output
+
+      - name: Check generated files
+        run: ls -lh output/
+
+      - name: Upload CSV artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ticks-${{ steps.dates.outputs.instrument }}-${{ steps.dates.outputs.from }}-to-${{ steps.dates.outputs.to }}
+          path: output/*.csv
+          retention-days: 30
